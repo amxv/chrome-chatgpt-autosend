@@ -366,3 +366,38 @@ test("tokenless searches from websites, redirects and history never auto-send", 
     assert.equal((await worker.message()).approved, false, qualifier);
   }
 });
+
+
+test("denials explain the navigation failure without returning the prompt or secret", async () => {
+  const cases = [
+    [{ transitionType: "start_page", token: "old-secret" }, "invalid-secret"],
+    [{ transitionType: "reload" }, "navigation-blocked"],
+    [{ transitionQualifiers: ["server_redirect"] }, "navigation-blocked"],
+    [{ url: `https://chatgpt.com/?q=private&q=other&autosend=${SECRET}` }, "invalid-query"]
+  ];
+  for (const [navigation, reason] of cases) {
+    const worker = makeWorker();
+    await worker.nav({ q: "private", ...navigation });
+    const reply = await worker.message({ senderUrl: "https://chatgpt.com/" });
+    assert.equal(reply.approved, false);
+    assert.equal(reply.reason, reason);
+    assert.equal(reply.query, undefined);
+    assert.doesNotMatch(JSON.stringify(reply), /private|old-secret|abcdef0123456789/);
+    assert.equal(worker.getSessionKeys().length, 0);
+  }
+});
+
+test("missing and expired approvals have distinct reasons", async () => {
+  const worker = makeWorker();
+  assert.equal((await worker.message()).reason, "missing-approval");
+  await worker.nav();
+  worker.advance(30001);
+  assert.equal((await worker.message()).reason, "expired");
+});
+
+test("ordinary home visits create no denial records", async () => {
+  const worker = makeWorker();
+  await worker.nav({ url: "https://chatgpt.com/" });
+  assert.equal(worker.getSessionKeys().length, 0);
+  assert.equal((await worker.message()).reason, "missing-approval");
+});

@@ -65,30 +65,33 @@ chrome.runtime.onInstalled.addListener(async ({ reason }) => {
 const approvalKey = (tabId, documentId) => `approval:${tabId}:${documentId}`;
 
 chrome.webNavigation.onCommitted.addListener(async (details) => {
-  if (details.frameId !== 0 || !details.documentId ||
-      !isAllowedNavigation(details)) return;
+  if (details.frameId !== 0 || !details.documentId) return;
 
   const url = new URL(details.url);
   if (url.origin !== "https://chatgpt.com" || url.pathname !== "/") return;
 
   const secrets = url.searchParams.getAll("autosend");
   const queries = url.searchParams.getAll("q");
-  if (secrets.length > 1 || queries.length !== 1 || !queries[0].trim()) return;
+  // Ordinary visits have no send attempt to diagnose. Still ask the worker
+  // from every home document, because ChatGPT can remove q before injection.
+  if (queries.length === 0) return;
 
   try {
-    // The browser authenticates address-bar searches. Ignore old shortcut
-    // tokens there, so plain ?q= URLs and existing c shortcuts all work.
-    // External application launches still need the private local secret.
-    if (details.transitionType === "start_page") {
+    let reason;
+    if (secrets.length > 1 || queries.length !== 1 || !queries[0].trim()) {
+      reason = "invalid-query";
+    } else if (!isAllowedNavigation(details)) {
+      reason = "navigation-blocked";
+    } else if (details.transitionType === "start_page") {
       const { secret } = await getSecret();
-      if (secrets.length !== 1 || secrets[0] !== secret) return;
+      if (secrets.length !== 1 || secrets[0] !== secret) reason = "invalid-secret";
     }
-    // The key identifies the *document*, not merely the tab. A subsequent
-    // link/redirect in the same tab cannot consume an earlier approval.
+    // Denials carry only a fixed reason, never a query, URL or secret. Keeping
+    // them document-bound also diagnoses attempts after ChatGPT removes q.
     await chrome.storage.session.set({
       [approvalKey(details.tabId, details.documentId)]: {
         at: Date.now(),
-        query: queries[0].trim()
+        ...(reason ? { reason } : { query: queries[0].trim() })
       }
     });
   } catch (error) {
@@ -102,7 +105,7 @@ async function consumeApproval(tabId, documentId) {
   const key = approvalKey(tabId, documentId);
   // Prevent simultaneous messages for one document from both consuming the
   // same pending storage entry before either remove finishes.
-  if (pendingApprovals.has(key)) return null;
+  if (pendingApprovals.has(key)) return { approved: false, reason: "already-processing" };
   pendingApprovals.add(key);
 
   try {
@@ -113,13 +116,18 @@ async function consumeApproval(tabId, documentId) {
       if (approval !== undefined) {
         await chrome.storage.session.remove(key);
         const age = Date.now() - approval?.at;
-        if (typeof approval?.query === "string" && approval.query &&
-            age >= 0 && age <= APPROVAL_TTL_MS) return approval.query;
-        return null;
+        if (!(age >= 0 && age <= APPROVAL_TTL_MS)) {
+          return { approved: false, reason: "expired" };
+        }
+        if (approval.reason) return { approved: false, reason: approval.reason };
+        if (typeof approval.query === "string" && approval.query) {
+          return { approved: true, query: approval.query };
+        }
+        return { approved: false, reason: "missing-approval" };
       }
       await delay(APPROVAL_WAIT_MS);
     }
-    return null;
+    return { approved: false, reason: "missing-approval" };
   } finally {
     pendingApprovals.delete(key);
   }
@@ -143,8 +151,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       !sender.url?.startsWith("https://chatgpt.com/")) return false;
 
   consumeApproval(sender.tab.id, sender.documentId)
-    .then((query) => respond(query ? { approved: true, query } : { approved: false }))
-    .catch(() => respond({ approved: false }));
+    .then(respond)
+    .catch(() => respond({ approved: false, reason: "storage-error" }));
   return true;
 });
 

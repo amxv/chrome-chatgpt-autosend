@@ -15,6 +15,8 @@ function makePage({
   sendEnabledAt = 0,
   sendSelector = 'button[data-testid="send-button"]',
   approved = true,
+  approvalReason,
+  workerError = false,
   approvedQuery,
   modeToggleAt = Infinity,
   initialMode = "work",
@@ -118,7 +120,10 @@ function makePage({
     document,
     URL,
     chrome: {
-      runtime: { sendMessage: async () => ({ approved, query }) }
+      runtime: { sendMessage: async () => {
+        if (workerError) throw new Error("Extension context invalidated");
+        return { approved, query, reason: approvalReason };
+      } }
     },
     HTMLTextAreaElement: TextArea,
     HTMLInputElement: class {},
@@ -381,4 +386,59 @@ test("tokenless authorized searches still work after q cleanup and delayed rende
   page.execute();
   await page.settle();
   assert.deepEqual(page.sends.map((send) => send.text), ["from c"]);
+});
+
+
+test("ordinary home visits quietly decline authorization even with a saved draft", async () => {
+  for (const approvalReason of [undefined, "missing-approval"]) {
+    const page = makePage({
+      url: "https://chatgpt.com/", prefill: "old draft", approved: false, approvalReason
+    });
+    page.execute();
+    await page.settle();
+    assert.equal(page.sends.length, 0);
+    assert.equal(page.warnings.length, 0);
+  }
+});
+
+test("explains native secret failures after ChatGPT has stripped q without leaking content", async () => {
+  const page = makePage({
+    url: "https://chatgpt.com/", prefill: "private prompt",
+    approved: false, approvalReason: "invalid-secret"
+  });
+  page.execute();
+  await page.settle();
+  assert.equal(page.sends.length, 0);
+  assert.match(page.warnings.join(" "), /Copy the Raycast URL/);
+  assert.doesNotMatch(page.warnings.join(" "), /private prompt/);
+});
+
+test("distinguishes worker connection failures from missing navigation approval", async () => {
+  for (const workerError of [false, true]) {
+    const page = makePage({ url: "https://chatgpt.com/?q=private", approved: false, workerError });
+    page.execute();
+    await page.settle();
+    assert.equal(page.sends.length, 0);
+    assert.match(page.warnings.join(" "), workerError ? /Could not contact/ : /No approval was recorded/);
+    assert.doesNotMatch(page.warnings.join(" "), /private/);
+  }
+});
+
+test("reports mismatched query separately", async () => {
+  const page = makePage({ url: "https://chatgpt.com/?q=original", approvedQuery: "changed" });
+  page.execute();
+  await page.settle();
+  assert.equal(page.sends.length, 0);
+  assert.match(page.warnings.join(" "), /does not match/);
+});
+
+test("does nothing outside the exact ChatGPT home origin", async () => {
+  for (const url of ["chrome://newtab/", "https://example.com/", "https://chatgpt.com/c/old"]) {
+    const page = makePage({ url, prefill: "do not send" });
+    page.execute();
+    await page.settle();
+    assert.equal(page.sends.length, 0);
+    assert.equal(page.warnings.length, 0);
+    assert.equal(page.window.__chromeChatgptAutosendStarted, undefined);
+  }
 });

@@ -7,7 +7,7 @@
 
   // Only the worker can authorize a send. Address-bar searches need no token;
   // native launches require the secret. Ask even if ChatGPT has stripped q.
-  if (url.pathname !== "/") return;
+  if (url.origin !== "https://chatgpt.com" || url.pathname !== "/") return;
   const queryAtStart = url.searchParams.get("q")?.trim() || "";
 
   // A second injection into the same document must not submit again. Unlike
@@ -259,24 +259,49 @@
 
   // The worker returns the query from the approved navigation, not from the
   // current address bar (which ChatGPT can modify via history.replaceState).
+  const DENIAL_MESSAGES = {
+    "invalid-query": "The launch URL needs one nonblank q parameter and no duplicate autosend parameters.",
+    "navigation-blocked": "This was a link, reload, history traversal, redirect or unsupported navigation. Start a fresh Chrome site search or Raycast Quicklink.",
+    "invalid-secret": "The native launch secret is missing or outdated. Copy the Raycast URL from Extension options into your Quicklink.",
+    "expired": "The navigation approval expired. Start a fresh search or Quicklink.",
+    "already-processing": "This document already has an authorization request in progress.",
+    "missing-approval": "No approval was recorded for this document. Start a fresh search or Quicklink; if it repeats, reload the extension.",
+    "storage-error": "The background worker could not read navigation approval. Reload the extension and retry."
+  };
+
+  function warn(message) {
+    console.warn(`[ChatGPT Auto-Send for Chrome] ${message} Prompt was NOT sent.`);
+  }
+
   async function approved() {
     try {
       const reply = await chrome.runtime.sendMessage({ type: "autosend-approval" });
-      if (reply?.approved !== true || typeof reply.query !== "string" || !reply.query.trim()) {
+      if (reply?.approved !== true) {
+        // No approval on an ordinary home visit is expected, not an error.
+        // Explicit denials still explain attempts whose q was already removed.
+        if (queryAtStart || (reply?.reason && reply.reason !== "missing-approval")) {
+          warn(DENIAL_MESSAGES[reply?.reason] || DENIAL_MESSAGES["missing-approval"]);
+        }
         return null;
       }
-      if (queryAtStart && queryAtStart !== reply.query) return null;
+      if (typeof reply.query !== "string" || !reply.query.trim()) {
+        warn("The background worker returned an empty or invalid approved query.");
+        return null;
+      }
+      if (queryAtStart && queryAtStart !== reply.query) {
+        warn("The URL query does not match the approved navigation.");
+        return null;
+      }
       return reply.query;
     } catch (_) {
+      if (queryAtStart) {
+        warn("Could not contact the background worker. Reload the extension and start a fresh search or Quicklink.");
+      }
       return null;
     }
   }
 
   approved().then((query) => {
-    if (query) {
-      run(query);
-    } else {
-      console.warn("[ChatGPT Auto-Send for Chrome] Navigation was not authorized; not sending.");
-    }
+    if (query) run(query);
   });
 })();

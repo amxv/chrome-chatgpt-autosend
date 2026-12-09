@@ -56,6 +56,18 @@ Then type `c` + Space or Tab, your prompt, and Enter. All direct address-bar sea
 - The composer must contain the authorized query; an unrelated existing draft is never submitted. If a Chat / Work selector appears, the extension switches to Chat and requires confirmation of that mode before sending. If there is no selector, it sends normally.
 - ChatGPT's web UI can change. Submission waits up to 20 seconds, with multiple send-button selectors and an Enter-key fallback.
 
+## Troubleshooting
+
+An ordinary ChatGPT home visit without a query stays quiet. It still checks the worker because ChatGPT may remove `q` before the content script starts. Failed send attempts report a specific reason in the extension's Errors view:
+
+- **Native launch secret missing or outdated:** copy the Raycast URL from Extension options into the Quicklink again.
+- **Navigation blocked:** start a fresh site search or Quicklink. Links, reloads, redirects and history navigation intentionally do not auto-send.
+- **No approval recorded / approval expired:** start a fresh search or Quicklink. If it repeats, reload the extension.
+- **Could not contact the background worker:** reload the extension and retry from a fresh search or Quicklink.
+- **Query mismatch / invalid launch URL:** check the shortcut template; it needs exactly one nonblank `q` and no duplicate `autosend` parameters.
+
+Diagnostics do not include prompt text, URLs or secret values. These messages explain why a send was refused; they do not change which navigations are authorized.
+
 ## Tests
 
 Run with Node.js; no dependency installation or build step is needed:
