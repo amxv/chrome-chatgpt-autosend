@@ -1,6 +1,6 @@
 # ChatGPT Auto-Send for Chrome
 
-Submit prompts from Raycast Quicklinks or Chrome custom site-search shortcuts using your existing signed-in ChatGPT session. The extension waits for the composer, checks that its text matches the authorized query, and submits once without a confirmation popup.
+Submit prompts from Raycast Quicklinks or Chrome custom site-search shortcuts using your existing signed-in ChatGPT session. For an authorized launch, the extension turns on ChatGPT's own `q` auto-submit, so ChatGPT sends the prompt as soon as the page is ready, without a confirmation popup.
 
 ## Install
 
@@ -54,6 +54,8 @@ Then type `c` + Space or Tab, your prompt, and Enter. All direct address-bar sea
 - The stored secret is restricted to trusted extension contexts. The generated Raycast URL contains it, so ChatGPT can see it in the initial URL, and it may appear in browser history, sync, Raycast exports or screenshots. Keep the URLs private. This does not protect against a compromised computer, browser extension or ChatGPT origin.
 - Permissions remain `webNavigation` and `storage`; the content script runs only on `https://chatgpt.com/*`. No native helper, server, broad host permissions or extra dependencies are required.
 - The composer must contain the authorized query; an unrelated existing draft is never submitted. If a Chat / Work selector appears, the extension switches to Chat and requires confirmation of that mode before sending. If there is no selector, it sends normally.
+- ChatGPT auto-submits `q` itself when `<html data-search-extension="1">` is set (the flag OpenAI's search extension uses). The extension sets it only after the worker approves the navigation. ChatGPT's own submit leaves no draft behind; clicking Send ourselves left the sent prompt in every new chat.
+- If ChatGPT takes `q` without submitting it (for example in Work mode), the extension clicks Send 1 second later. If ChatGPT never removes `q`, it fills and sends after 6 seconds.
 - ChatGPT's web UI can change. Submission waits up to 20 seconds, with multiple send-button selectors and an Enter-key fallback.
 
 ## Troubleshooting
@@ -79,7 +81,7 @@ node --check content.js
 node --check options.js
 ```
 
-The tests cover native/Raycast navigation, existing address-bar behavior, unauthorized submissions, duplicate parameters, redirect and history replay, document-bound one-time authorization, setup copying, delayed composer rendering, mode switching and unrelated drafts. They mock Chrome APIs and DOMs; they do not prove a live ChatGPT submission. There is no separate lint, typecheck or build configuration.
+The tests cover native/Raycast navigation, existing address-bar behavior, unauthorized submissions, duplicate parameters, redirect and history replay, document-bound one-time authorization, setup copying, delayed composer rendering, mode switching, ChatGPT's native `q` submit with its click fallback, and unrelated drafts. They mock Chrome APIs and DOMs; they do not prove a live ChatGPT submission. There is no separate lint, typecheck or build configuration.
 
 ### Why `start_page` is allowed
 
@@ -89,7 +91,7 @@ In [Chromium 158's macOS application controller](https://github.com/chromium/chr
 
 After loading or reloading the extension in your signed-in profile:
 
-1. Launch a harmless unique prompt from Raycast, such as `Reply only with: raycast test 123`. Check that it sends once after the composer becomes ready.
+1. Launch a harmless unique prompt from Raycast, such as `Reply only with: raycast test 123`. Check that it sends once after the composer becomes ready, then open a new ChatGPT tab and check that the composer is empty.
 2. Repeat with spaces, `&`, `?`, `#` and Unicode. Check that the entire prompt is preserved.
 3. Confirm the existing Chrome `c` site-search shortcut still sends once.
 4. From Raycast, try `autosend=1` and an incorrect 32-character token. The extension must not click Send.

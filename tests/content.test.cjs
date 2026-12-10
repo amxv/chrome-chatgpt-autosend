@@ -25,7 +25,11 @@ function makePage({
   modeStateSource = "aria",
   modeTop = 40,
   hideModeAfterClick = false,
-  workReturnsAt = Infinity
+  workReturnsAt = Infinity,
+  // When ChatGPT removes q from the address bar after taking the prompt over.
+  stripQueryAt = Infinity,
+  // When ChatGPT submits q itself: it clears the composer and leaves /.
+  nativeSubmitAt = Infinity
 } = {}) {
   let time = 0;
   let entered = "";
@@ -79,6 +83,7 @@ function makePage({
 
   class TextArea {
     get value() {
+      if (time >= nativeSubmitAt) return "";
       return entered || (time >= prefillAt ? prefill : "");
     }
 
@@ -99,6 +104,7 @@ function makePage({
   };
 
   const document = {
+    documentElement: { dataset: {} },
     querySelector(selector) {
       return time >= composerAt && selector === "#prompt-textarea" ? prompt : null;
     },
@@ -111,7 +117,19 @@ function makePage({
     }
   };
 
-  const window = { location: { href: url } };
+  let href = url;
+  const window = {
+    location: {
+      get href() {
+        if (time >= nativeSubmitAt) return "https://chatgpt.com/c/native";
+        if (time < stripQueryAt) return href;
+        const stripped = new URL(href);
+        stripped.searchParams.delete("q");
+        return stripped.href;
+      },
+      set href(next) { href = next; }
+    }
+  };
   const query = approvedQuery === undefined
     ? (new URL(url).searchParams.get("q")?.trim() || prefill)
     : approvedQuery;
@@ -140,6 +158,7 @@ function makePage({
 
   return {
     window,
+    document,
     prompt,
     sends,
     warnings,
@@ -172,6 +191,53 @@ test("captures q before ChatGPT removes it and waits for the composer", async ()
   await page.settle();
   assert.deepEqual(page.sends.map((send) => send.text), ["hello world"]);
   assert.ok(page.sends[0].at >= 1600);
+});
+
+test("lets ChatGPT submit q natively and never clicks after it does", async () => {
+  // Regression: clicking Send ourselves left the sent prompt saved as
+  // ChatGPT's new-chat draft. ChatGPT's own q submit does not.
+  const page = makePage({
+    url: `https://chatgpt.com/?q=native&autosend=${SECRET}`,
+    prefill: "native",
+    stripQueryAt: 1500,
+    nativeSubmitAt: 1500
+  });
+  page.execute();
+  assert.equal(page.document.documentElement.dataset.searchExtension, undefined);
+  await page.settle();
+  assert.equal(page.document.documentElement.dataset.searchExtension, "1");
+  assert.equal(page.sends.length, 0);
+  assert.equal(page.warnings.length, 0);
+});
+
+test("clicks Send when ChatGPT takes q but does not submit it", async () => {
+  const page = makePage({
+    url: `https://chatgpt.com/?q=declined&autosend=${SECRET}`,
+    prefill: "declined",
+    stripQueryAt: 1500
+  });
+  page.execute();
+  await page.settle();
+  assert.deepEqual(page.sends.map((send) => send.text), ["declined"]);
+  assert.ok(page.sends[0].at >= 2500);
+});
+
+test("never enables ChatGPT's native submit without approval", async () => {
+  const page = makePage({ url: "https://chatgpt.com/?q=hi", prefill: "hi", approved: false });
+  page.execute();
+  await page.settle();
+  assert.equal(page.document.documentElement.dataset.searchExtension, undefined);
+});
+
+test("still sends if ChatGPT never removes q", async () => {
+  const page = makePage({
+    url: `https://chatgpt.com/?q=kept&autosend=${SECRET}`,
+    prefill: "kept"
+  });
+  page.execute();
+  await page.settle();
+  assert.deepEqual(page.sends.map((send) => send.text), ["kept"]);
+  assert.ok(page.sends[0].at >= 6000);
 });
 
 test("fills from q if ChatGPT never prepopulates the composer", async () => {
@@ -277,7 +343,6 @@ test("without a mode toggle, sends directly from the original / page", async () 
   page.execute();
   await page.settle();
   assert.equal(page.sends.length, 1);
-  assert.ok(page.sends[0].at >= 800);
   assert.equal(page.chatClicks.length, 0);
 });
 
@@ -299,7 +364,14 @@ test("when Work is selected, switches to Chat before submitting", async () => {
 });
 
 test("waits for a delayed top toggle before sending", async () => {
-  const page = makePage({ prefill: "delayed mode", modeToggleAt: 600, initialMode: "work" });
+  // Live ChatGPT renders the toggle before it removes q.
+  const page = makePage({
+    url: `https://chatgpt.com/?q=delayed%20mode&autosend=${SECRET}`,
+    prefill: "delayed mode",
+    modeToggleAt: 600,
+    stripQueryAt: 600,
+    initialMode: "work"
+  });
   page.execute();
   await page.settle();
   assert.equal(page.sends.length, 1);

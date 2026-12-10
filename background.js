@@ -20,8 +20,8 @@ function isAllowedNavigation(details) {
 }
 
 const APPROVAL_TTL_MS = 30000;
-const APPROVAL_WAIT_ATTEMPTS = 20;
-const APPROVAL_WAIT_MS = 100;
+const APPROVAL_WAIT_ATTEMPTS = 100;
+const APPROVAL_WAIT_MS = 20;
 const pendingApprovals = new Set();
 let secretPromise;
 let setupOpened = false;

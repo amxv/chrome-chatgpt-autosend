@@ -23,7 +23,6 @@
   // Do not depend on that UI existing: the normal Chat composer still works
   // without it. When it does exist, however, never submit in Work mode.
   const MODE_CONTROLS = 'button, [role="tab"], [role="radio"], [role="button"], a[href]';
-  const MODE_GRACE_MS = 800;
   const MODE_SETTLE_MS = 500;
   let sawModeToggle = false;
   let lastChatClick = -Infinity;
@@ -188,17 +187,34 @@
     return null;
   }
 
+  // ChatGPT submits ?q= itself, through its own path that leaves no draft,
+  // when <html data-search-extension="1"> is set (as OpenAI's search
+  // extension does) and the page was opened from outside a website. The
+  // flag is set only for approved navigations. The click below is a
+  // fallback for when ChatGPT declines, e.g. in Work mode. Clicking right
+  // away would race ChatGPT's own submit, so it waits for that first.
+  const NATIVE_SUBMIT_WAIT_MS = 1000;
+  const QUERY_HANDOFF_TIMEOUT_MS = 6000;
+  const POLL_MS = 50;
+
   async function run(query) {
     const startedAt = Date.now();
     const deadline = startedAt + 20000;
     let triedEnter = false;
+    let handedOffAt = null;
 
     while (Date.now() < deadline) {
-      const readyForChat = chatModeReady();
-      // Give the optional mode switcher time to render before submitting a
-      // composer that might otherwise be ready immediately.
-      if (!readyForChat || Date.now() - startedAt < MODE_GRACE_MS) {
-        await sleep(200);
+      const now = Date.now();
+      // ChatGPT removes q from the address bar once it takes the prompt.
+      if (handedOffAt === null && !new URL(window.location.href).searchParams.has("q")) {
+        handedOffAt = now;
+      }
+      // Leaving the home page means ChatGPT already sent the prompt.
+      if (new URL(window.location.href).pathname !== "/") return;
+      const timedOut = handedOffAt === null && now - startedAt >= QUERY_HANDOFF_TIMEOUT_MS;
+      const nativeDeclined = handedOffAt !== null && now - handedOffAt >= NATIVE_SUBMIT_WAIT_MS;
+      if (!chatModeReady() || !(timedOut || nativeDeclined)) {
+        await sleep(POLL_MS);
         continue;
       }
       const prompt = getPromptElement();
@@ -206,9 +222,9 @@
       if (prompt) {
         let current = promptText(prompt);
 
-        // Let ChatGPT prefill the composer. Only insert text ourselves if we
-        // captured q; ChatGPT may strip q from the address bar afterwards.
-        if (!current && query && Date.now() - startedAt >= 2000) {
+        // If ChatGPT never took q, insert it ourselves. After a handoff an
+        // empty composer means ChatGPT is already sending it.
+        if (!current && query && timedOut) {
           setPromptText(prompt, query);
           await sleep(200);
           current = promptText(prompt);
@@ -248,7 +264,7 @@
         }
       }
 
-      await sleep(200);
+      await sleep(POLL_MS);
     }
 
     console.warn(sawModeToggle
@@ -302,6 +318,8 @@
   }
 
   approved().then((query) => {
-    if (query) run(query);
+    if (!query) return;
+    document.documentElement.dataset.searchExtension = "1";
+    run(query);
   });
 })();
