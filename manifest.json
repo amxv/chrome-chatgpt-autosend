@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "106",
   "name": "ChatGPT Auto-Send for Chrome",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Automatically submits ChatGPT prompts opened from Raycast Quicklinks or Chrome custom site-search shortcuts.",
   "content_scripts": [
     {

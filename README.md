@@ -60,10 +60,10 @@ Then type `c` + Space or Tab, your prompt, and Enter. All direct address-bar sea
 
 ## Troubleshooting
 
-An ordinary ChatGPT home visit without a query stays quiet. It still checks the worker because ChatGPT may remove `q` before the content script starts. Failed send attempts report a specific reason in the extension's Errors view:
+An ordinary ChatGPT home visit without a query stays quiet. It still checks the worker because ChatGPT may remove `q` before the content script starts. Failed send attempts that need a fix report a specific reason in the extension's Errors view. Chrome keeps those entries, without dates, until you click **Clear all**, so clear them after fixing a problem:
 
 - **Native launch secret missing or outdated:** copy the Raycast URL from Extension options into the Quicklink again.
-- **Navigation blocked:** start a fresh site search or Quicklink. Links, reloads, redirects and history navigation intentionally do not auto-send.
+- **Navigation blocked:** start a fresh site search or Quicklink. Links, reloads, redirects, history navigation and URLs opened by automation tools intentionally do not auto-send. Because this is expected, it is logged only in the ChatGPT tab's DevTools console, not the Errors view.
 - **No approval recorded / approval expired:** start a fresh search or Quicklink. If it repeats, reload the extension.
 - **Could not contact the background worker:** reload the extension and retry from a fresh search or Quicklink.
 - **Query mismatch / invalid launch URL:** check the shortcut template; it needs exactly one nonblank `q` and no duplicate `autosend` parameters.

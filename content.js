@@ -285,8 +285,12 @@
     "storage-error": "The background worker could not read navigation approval. Reload the extension and retry."
   };
 
-  function warn(message) {
-    console.warn(`[ChatGPT Auto-Send for Chrome] ${message} Prompt was NOT sent.`);
+  // Chrome keeps every content-script warning in the extension's Errors view,
+  // undated, until cleared. Reserve it for refusals that need a fix. A blocked
+  // link, reload or history navigation is the policy working, so it goes only
+  // to the tab's DevTools console.
+  function warn(message, log = console.warn) {
+    log(`[ChatGPT Auto-Send for Chrome] ${message} Prompt was NOT sent.`);
   }
 
   async function approved() {
@@ -296,7 +300,8 @@
         // No approval on an ordinary home visit is expected, not an error.
         // Explicit denials still explain attempts whose q was already removed.
         if (queryAtStart || (reply?.reason && reply.reason !== "missing-approval")) {
-          warn(DENIAL_MESSAGES[reply?.reason] || DENIAL_MESSAGES["missing-approval"]);
+          warn(DENIAL_MESSAGES[reply?.reason] || DENIAL_MESSAGES["missing-approval"],
+            reply?.reason === "navigation-blocked" ? console.info : console.warn);
         }
         return null;
       }

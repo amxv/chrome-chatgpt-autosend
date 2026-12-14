@@ -35,6 +35,7 @@ function makePage({
   let entered = "";
   const sends = [];
   const warnings = [];
+  const infos = [];
   const chatClicks = [];
   let selectedChatAt = initialMode === "chat" ? 0 : Infinity;
   let workReturned = false;
@@ -148,7 +149,10 @@ function makePage({
     Event: class { constructor(type) { this.type = type; } },
     KeyboardEvent: class { constructor(type) { this.type = type; } },
     getComputedStyle() { return { display: "block", visibility: "visible" }; },
-    console: { warn(message) { warnings.push(message); } },
+    console: {
+      warn(message) { warnings.push(message); },
+      info(message) { infos.push(message); }
+    },
     Date: class extends Date { static now() { return time; } },
     setTimeout(callback, ms) {
       time += ms;
@@ -162,6 +166,7 @@ function makePage({
     prompt,
     sends,
     warnings,
+    infos,
     chatClicks,
     execute() { vm.runInContext(source, context); },
     // Timers use setImmediate, so even a 20s simulated timeout completes fast.
@@ -483,6 +488,18 @@ test("explains native secret failures after ChatGPT has stripped q without leaki
   assert.equal(page.sends.length, 0);
   assert.match(page.warnings.join(" "), /Copy the Raycast URL/);
   assert.doesNotMatch(page.warnings.join(" "), /private prompt/);
+});
+
+test("keeps blocked links, reloads and history out of the extension Errors view", async () => {
+  for (const url of ["https://chatgpt.com/?q=private", "https://chatgpt.com/"]) {
+    const page = makePage({ url, approved: false, approvalReason: "navigation-blocked" });
+    page.execute();
+    await page.settle();
+    assert.equal(page.sends.length, 0);
+    assert.equal(page.warnings.length, 0);
+    assert.match(page.infos.join(" "), /link, reload, history traversal/);
+    assert.doesNotMatch(page.infos.join(" "), /private/);
+  }
 });
 
 test("distinguishes worker connection failures from missing navigation approval", async () => {
